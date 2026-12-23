@@ -1,184 +1,86 @@
-# Kubernetes Deployment for Outdoors Application
+# Outdoors on Kubernetes
 
-This repository contains the Kubernetes configuration files and deployment scripts for the Outdoors application, which consists of:
-- [Outdoors-SpringBoot-MicroService](https://github.com/koussayx8/Outdoors-SpringBoot-MicroService) - Backend microservices
-- [Outdoors-Angular](https://github.com/koussayx8/Outdoors-Angular) - Frontend Angular application
+Kubernetes manifests for Outdoors, a microservices application for outdoor activities. They run an Angular
+frontend, seven Spring Boot services, a Eureka service registry and a MySQL database.
 
-## Project Overview
+This is one part of a seven-person academic project at ESPRIT (November 2024 to May 2025), in which the team
+built a private OpenStack cloud and ran Kubernetes on it. This repository holds only the application's
+manifests. The OpenStack, Ansible and Heat work is not published.
 
-The Outdoors application is a full-stack solution designed to help users discover and participate in outdoor activities and adventures. This repository specifically handles the containerization and Kubernetes deployment aspects of both the frontend and backend components.
+## Architecture
 
-## Repository Structure
+```mermaid
+flowchart LR
+  user([User]) --> front["Angular frontend<br/>LoadBalancer, port 80"]
 
+  subgraph ns["Namespace outdoors-app"]
+    front
+    cfg["ConfigMaps and Secret"]
+    svc["Seven Spring Boot services<br/>forum 9090, event 9091, camping 9092,<br/>marketplace 9093, formation 9094,<br/>transport 9095, user 9096"]
+    eureka["Eureka registry<br/>port 8761"]
+    db[("MySQL, port 3306<br/>5 Gi volume")]
+  end
+
+  cfg -. "settings" .-> svc
+  svc -- "register and discover" --> eureka
+  svc --> db
 ```
-Kubernetes-Deployment/
-├── k8s/
-│   ├── backend/        # Backend microservices configurations
-│   │   ├── deployments/
-│   │   ├── services/
-│   │   └── configmaps/
-│   ├── frontend/       # Frontend Angular configurations
-│   │   ├── deployments/
-│   │   └── services/
-│   ├── ingress/        # Ingress configurations
-│   └── secrets/        # Secret configurations (gitignored)
-├── scripts/            # Deployment and maintenance scripts
-└── docs/               # Additional documentation
-```
 
-## Prerequisites
+## What is in the repository
 
-- Docker installed locally
-- kubectl CLI installed
-- Access to a Kubernetes cluster
-- Helm (optional, for package management)
-- Access to both repositories:
-  - Outdoors-SpringBoot-MicroService
-  - Outdoors-Angular
+| Path | Content |
+| --- | --- |
+| [`namespace.yaml`](namespace.yaml) | The `outdoors-app` namespace |
+| [`configmaps-secrets/`](configmaps-secrets) | Shared settings for the services, database name and credentials |
+| [`database/`](database) | MySQL 8.0 with a persistent volume, a claim and a liveness probe |
+| [`discovery/`](discovery) | The Eureka registry, through which the services find each other |
+| [`backend/`](backend) | One Deployment and one Service for each of the seven services |
+| [`frontend/`](frontend) | The Angular frontend, exposed with a LoadBalancer Service |
 
-## Deployment Instructions
+## Deploy it
 
-### 1. Clone the repositories
+You need a Kubernetes cluster, `kubectl`, and a way to serve LoadBalancer Services. The images are
+referenced on Docker Hub. The order matters: configuration and the database come before the services.
 
 ```bash
-# Clone the backend repository
-git clone https://github.com/koussayx8/Outdoors-SpringBoot-MicroService.git
-
-# Clone the frontend repository
-git clone https://github.com/koussayx8/Outdoors-Angular.git
-
-# Clone the deployment repository
 git clone https://github.com/koussayx8/Kubernetes-Deployment.git
+cd Kubernetes-Deployment
+
+kubectl apply -f namespace.yaml
+kubectl apply -f configmaps-secrets/
+kubectl apply -f database/
+kubectl apply -f discovery/
+kubectl apply -R -f backend/
+kubectl apply -f frontend/
+
+kubectl get pods,svc -n outdoors-app
 ```
 
-### 2. Build and push Docker images
-
-#### Backend
+If your cluster has no load balancer, open the frontend with a port-forward:
 
 ```bash
-cd Outdoors-SpringBoot-MicroService
-# Build each microservice
-for service in $(find . -name "pom.xml" -not -path "*/target/*" | xargs -n1 dirname | sort -u); do
-  cd $service
-  mvn clean package -DskipTests
-  docker build -t outdoors-$(basename $service):latest .
-  docker tag outdoors-$(basename $service):latest [your-registry]/outdoors-$(basename $service):latest
-  docker push [your-registry]/outdoors-$(basename $service):latest
-  cd ..
-done
+kubectl port-forward -n outdoors-app svc/frontend 8080:80
 ```
 
-#### Frontend
+Remove everything with `kubectl delete namespace outdoors-app` and `kubectl delete pv mysql-pv`.
 
-```bash
-cd ../Outdoors-Angular
-npm install
-npm run build --prod
-docker build -t outdoors-angular:latest .
-docker tag outdoors-angular:latest [your-registry]/outdoors-angular:latest
-docker push [your-registry]/outdoors-angular:latest
-```
+## Limits
 
-### 3. Configure your deployment
+This was a course project, kept as it was delivered. For real use I would change these points:
 
-Update the image references in the Kubernetes manifests to point to your Docker images:
+- The database password in `mysql-secret.yaml` is a test value, only base64-encoded. Real credentials belong
+  outside Git.
+- The database volume is a `hostPath`, which ties the data to one node. On a cluster with a default storage
+  class, the claim gets a new volume from that class instead.
+- Images use the `latest` tag, so a deployment cannot be reproduced exactly.
+- Each workload runs one replica, with no resource requests or limits. Only MySQL, Eureka and the user
+  service have a liveness probe, and nothing has a readiness probe.
 
-```bash
-cd ../Kubernetes-Deployment
-# Edit the deployment files with your image references
-```
+## Credits
 
-### 4. Deploy to Kubernetes
+I wrote the first version of the manifests. [Louaysaad30](https://github.com/Louaysaad30) then improved the
+database and frontend parts. The application itself is the work of the whole team.
 
-```bash
-# Create namespace
-kubectl apply -f k8s/namespace.yaml
+---
 
-# Deploy configuration
-kubectl apply -f k8s/configmaps/
-kubectl apply -f k8s/secrets/
-
-# Deploy backend services
-kubectl apply -f k8s/backend/deployments/
-kubectl apply -f k8s/backend/services/
-
-# Deploy frontend application
-kubectl apply -f k8s/frontend/deployments/
-kubectl apply -f k8s/frontend/services/
-
-# Deploy ingress rules
-kubectl apply -f k8s/ingress/
-```
-
-## Architecture Overview
-
-The deployment architecture consists of:
-
-1. **Backend Microservices**:
-   - Multiple Spring Boot services each with their own database
-   - Service-to-service communication via RESTful APIs
-   - Configured with appropriate resource limits and health checks
-
-2. **Frontend Application**:
-   - Angular SPA served through an Nginx container
-   - Configured to communicate with backend services
-
-3. **Infrastructure Components**:
-   - Ingress controller for routing external traffic
-   - Persistent volumes for database storage
-   - ConfigMaps for environment-specific configuration
-
-## Monitoring and Maintenance
-
-To check the status of your deployment:
-
-```bash
-kubectl get pods -n outdoors
-kubectl get services -n outdoors
-kubectl get ingress -n outdoors
-```
-
-For logs:
-
-```bash
-# Backend microservice logs
-kubectl logs -f deployment/[service-name] -n outdoors
-
-# Frontend logs
-kubectl logs -f deployment/outdoors-angular -n outdoors
-```
-
-## Scaling
-
-The microservices can be scaled horizontally:
-
-```bash
-kubectl scale deployment [service-name] --replicas=3 -n outdoors
-```
-
-## CI/CD Integration
-
-This repository can be integrated with CI/CD pipelines (GitHub Actions, Jenkins, etc.) to automate the deployment process. Sample workflow files can be found in the `.github/workflows/` directory.
-
-## Troubleshooting
-
-Common issues and their solutions:
-
-- **Service Connection Issues**: Check that service discovery is working properly and ports are correctly exposed
-- **Database Connection Problems**: Verify persistent volume claims and database credentials
-- **Frontend 404 Errors**: Check the ingress configuration and ensure the Angular app is properly built
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## Related Projects
-
-- [Outdoors-SpringBoot-MicroService](https://github.com/koussayx8/Outdoors-SpringBoot-MicroService) - Backend microservices
-- [Outdoors-Angular](https://github.com/koussayx8/Outdoors-Angular) - Frontend application
-- [OUTDOORS-Full-project](https://github.com/koussayx8/OUTDOORS-Full-project) - The main application repository
-
+[Koussay Belhouchet](https://github.com/koussayx8) · [koussaybelhouchet.engineer](https://koussaybelhouchet.engineer)
