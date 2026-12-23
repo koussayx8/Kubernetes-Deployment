@@ -1,5 +1,12 @@
 # Outdoors on Kubernetes
 
+<p><picture>
+  <source media="(max-width: 700px)" srcset="images/openstack-phone.webp">
+  <img src="images/openstack.webp" width="100%" alt="OpenStack: a private cloud that builds its own Kubernetes clusters. A drawing of a server rack with clusters above it.">
+</picture></p>
+
+*The private cloud that this application ran on.*
+
 Kubernetes manifests for Outdoors, a microservices application for outdoor activities. They run an Angular
 frontend, seven Spring Boot services, a Eureka service registry and a MySQL database.
 
